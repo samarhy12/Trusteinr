@@ -84,6 +84,9 @@ def agent_detail(agent_id):
 @login_required
 @can_record_repayments_required
 def record_agent_payment(agent_id):
+    # Agents may only record collections for themselves.
+    if current_user.is_agent and agent_id != current_user.id:
+        abort(403)
     agent = Staff.query.filter_by(id=agent_id, role="agent").first_or_404()
     
     if request.method == "POST":

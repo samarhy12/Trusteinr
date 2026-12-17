@@ -101,7 +101,7 @@ class Staff(UserMixin, db.Model):
 
     @property
     def can_record_repayments(self):
-        return self.role in ("admin", "office_staff")
+        return self.role in ("admin", "office_staff", "agent")
 
     @property
     def can_record_expenses(self):
@@ -236,6 +236,7 @@ class Guarantor(db.Model):
 class TermType(str, enum.Enum):
     DAILY = "daily"
     WEEKLY = "weekly"
+    BIWEEKLY = "biweekly"
     MONTHLY = "monthly"
 
 
@@ -355,6 +356,10 @@ class Loan(db.Model):
             # First payment due 1 week after disbursement, then weekly thereafter
             base_date = last_payment_date if (has_last_payment and last_payment_date) else self.start_date
             return base_date + timedelta(weeks=1)
+        elif self.term_type == TermType.BIWEEKLY.value:
+            # First payment due 2 weeks after disbursement, then every 2 weeks thereafter
+            base_date = last_payment_date if (has_last_payment and last_payment_date) else self.start_date
+            return base_date + timedelta(weeks=2)
         else:  # daily
             # First payment due 1 week after disbursement, then business days thereafter
             if has_last_payment and last_payment_date:
@@ -426,19 +431,22 @@ class Loan(db.Model):
         Return (end_date, total_interest, total_repayable, installment_amount, num_installments).
 
         duration_value is a count in whatever unit term_type implies:
-          - monthly: number of months (e.g. 4)
-          - weekly:  number of weeks (e.g. 6)
-          - daily:   number of weekdays (Mon-Fri) in the loan term. Weekends are
-                     skipped, so the installment count is based on business days.
+          - monthly:  number of months (e.g. 4)
+          - weekly:   number of weeks (e.g. 6)
+          - biweekly: number of two-week periods (e.g. 3)
+          - daily:    number of weekdays (Mon-Fri) in the loan term. Weekends are
+                      skipped, so the installment count is based on business days.
 
         Interest is charged per month at monthly_rate. Weekly durations are converted
         to a month-equivalent using the standard microfinance approximation of 4 weeks
-        per month. Daily durations accrue interest on weekdays only, so the month-
-        equivalent is the business-day count divided by 20 (5 weekdays/week x 4 weeks/month).
-        
+        per month (biweekly periods count as half a month each). Daily durations
+        accrue interest on weekdays only, so the month-equivalent is the business-day
+        count divided by 20 (5 weekdays/week x 4 weeks/month).
+
         Payment schedule:
         - Monthly loans: First payment 1 month after disbursement, then monthly
         - Weekly loans: First payment 1 week after disbursement, then weekly
+        - Biweekly loans: First payment 2 weeks after disbursement, then every 2 weeks
         - Daily loans: First payment 1 week after disbursement, then business days
         """
         duration_value = max(1, int(duration_value))
@@ -451,6 +459,11 @@ class Loan(db.Model):
         elif term_type == TermType.WEEKLY.value:
             end_date = start_date + timedelta(weeks=duration_value)
             effective_months = duration_value / 4.0
+            num_installments = duration_value
+        elif term_type == TermType.BIWEEKLY.value:
+            # Each period is two weeks; ~2 periods per month for interest purposes
+            end_date = start_date + timedelta(weeks=2 * duration_value)
+            effective_months = duration_value / 2.0
             num_installments = duration_value
         else:  # daily -> weekdays only (Mon-Fri), weekends excluded
             # Start payments 1 week after disbursement, then count business days

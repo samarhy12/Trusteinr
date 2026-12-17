@@ -44,7 +44,7 @@ endblock %} {% block page_title %}Agents{% endblock %} {% block page_sub %}
           </td>
           <td>
             <div class="flex gap-2">
-              {% if current_user.can_record_repayments %}
+              {% if current_user.can_record_repayments and (not current_user.is_agent or a.id == current_user.id) %}
               <a
                 href="{{ url_for('agents.record_agent_payment', agent_id=a.id) }}"
                 class="btn btn-gold btn-sm"

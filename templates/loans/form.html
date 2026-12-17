@@ -47,7 +47,7 @@
 
         <div class="field sm:col-span-2">
           <label>Repayment term</label>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <label class="radio-card">
               <input type="radio" name="term_type" value="daily" data-loan-term x-model="termType" {{ 'checked' if form.get('term_type','daily') == 'daily' }}>
               <div class="rc-title">Daily</div>
@@ -57,6 +57,11 @@
               <input type="radio" name="term_type" value="weekly" data-loan-term x-model="termType" {{ 'checked' if form.get('term_type') == 'weekly' }}>
               <div class="rc-title">Weekly</div>
               <div class="rc-sub">One installment per week</div>
+            </label>
+            <label class="radio-card">
+              <input type="radio" name="term_type" value="biweekly" data-loan-term x-model="termType" {{ 'checked' if form.get('term_type') == 'biweekly' }}>
+              <div class="rc-title">Two weeks</div>
+              <div class="rc-sub">One installment every two weeks</div>
             </label>
             <label class="radio-card">
               <input type="radio" name="term_type" value="monthly" data-loan-term x-model="termType" {{ 'checked' if form.get('term_type') == 'monthly' }}>
@@ -69,11 +74,11 @@
         <div class="field">
           <label>
             Duration
-            <span x-text="termType === 'daily' ? '(number of days)' : termType === 'weekly' ? '(number of weeks)' : '(number of months)'"></span>
+            <span x-text="termType === 'daily' ? '(number of days)' : termType === 'weekly' ? '(number of weeks)' : termType === 'biweekly' ? '(number of two-week periods)' : '(number of months)'"></span>
           </label>
           <input type="number" name="duration_value" min="1" step="1" required
                  value="{{ form.get('duration_value', '') }}" data-loan-duration
-                 :placeholder="termType === 'daily' ? 'e.g. 45' : termType === 'weekly' ? 'e.g. 6' : 'e.g. 3'">
+                 :placeholder="termType === 'daily' ? 'e.g. 45' : termType === 'weekly' ? 'e.g. 6' : termType === 'biweekly' ? 'e.g. 3' : 'e.g. 3'">
           <span class="hint" x-show="termType === 'daily'">Collections still only happen on weekdays.</span>
         </div>
 

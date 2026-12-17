@@ -141,6 +141,10 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="field mb-4">
         <label for="agent_id">Collected by (agent)</label>
+        {% if current_user.is_agent %}
+        <input type="hidden" name="agent_id" value="{{ current_user.id }}">
+        <div class="px-3 py-2.5 rounded border border-line bg-cream-100 text-ink-900">{{ current_user.full_name }} <span class="text-ink-400 text-xs">(you)</span></div>
+        {% else %}
         <select id="agent_id" name="agent_id" required>
           <option value="" disabled selected>Select the agent who collected this</option>
           {% for a in agents %}
@@ -149,6 +153,7 @@
         </select>
         {% if not agents %}
         <span class="hint">No active agent accounts yet — create one under Staff Accounts.</span>
+        {% endif %}
         {% endif %}
       </div>
       <div class="field mb-4">

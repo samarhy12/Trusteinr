@@ -14,8 +14,8 @@ from pagination_utils import paginate_items
 
 bp = Blueprint("loans", __name__, url_prefix="/loans")
 
-TERM_TYPES = ("daily", "weekly", "monthly")
-DURATION_UNIT_LABEL = {"daily": "days", "weekly": "weeks", "monthly": "months"}
+TERM_TYPES = ("daily", "weekly", "biweekly", "monthly")
+DURATION_UNIT_LABEL = {"daily": "days", "weekly": "weeks", "biweekly": "two-week periods", "monthly": "months"}
 
 
 def can_disburse_required(view):
@@ -679,6 +679,10 @@ def record_repayment(loan_id):
         pay_date = date.today()
         errors.append("Payment date is not valid.")
 
+    # Agents always collect for themselves — the picker is hidden in the UI and
+    # any submitted value is ignored here.
+    if current_user.is_agent:
+        agent_id = current_user.id
     agent = Staff.query.filter_by(id=agent_id, role="agent").first() if agent_id else None
     if not agent:
         errors.append("Please select which agent collected this payment.")

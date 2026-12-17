@@ -8,18 +8,22 @@ BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 load_dotenv(os.path.join(BASE_DIR, ".env"))
 
 
-def _require_database_uri(database_url):
+def _normalize_database_uri(database_url):
+    """Resolve DATABASE_URL. Falls back to a local SQLite file for development;
+    production should always set DATABASE_URL (e.g. mysql+pymysql://...)."""
     if not database_url:
-        raise RuntimeError(
-            "DATABASE_URL must be set in the environment or .env file to use your cPanel database. "
-            "Local SQLite fallback is disabled."
-        )
+        return f"sqlite:///{Path(BASE_DIR) / 'instance' / 'trusteinr.db'}"
 
-    if database_url.startswith("sqlite") and os.environ.get("USE_SQLITE", "0") != "1":
-        raise RuntimeError(
-            "SQLite is disabled unless USE_SQLITE=1 is set for local testing. "
-            "Set DATABASE_URL to your cPanel MySQL/PostgreSQL connection string in production."
-        )
+    if database_url.startswith("sqlite"):
+        if database_url.startswith("sqlite:///"):
+            relative_path = database_url[len("sqlite:///"):]
+            if not relative_path:
+                return f"sqlite:///{Path(BASE_DIR) / 'instance' / 'trusteinr.db'}"
+
+            candidate_path = Path(relative_path)
+            if not candidate_path.is_absolute():
+                candidate_path = Path(BASE_DIR) / candidate_path
+            return f"sqlite:///{candidate_path}"
 
     return database_url
 
@@ -29,9 +33,11 @@ class Config:
     if not SECRET_KEY:
         raise RuntimeError("SECRET_KEY must be configured in the environment or .env file")
 
-    SQLALCHEMY_DATABASE_URI = _require_database_uri(os.environ.get("DATABASE_URL"))
+    SQLALCHEMY_DATABASE_URI = _normalize_database_uri(os.environ.get("DATABASE_URL"))
     SQLALCHEMY_TRACK_MODIFICATIONS = False
-    SQLALCHEMY_ENGINE_OPTIONS = {}
+    SQLALCHEMY_ENGINE_OPTIONS = {
+        "connect_args": {"check_same_thread": False}
+    } if SQLALCHEMY_DATABASE_URI.startswith("sqlite") else {}
 
     # Business rules
     MONTHLY_INTEREST_RATE = 0.10   # standard/default interest rate per month — staff can override per loan
@@ -52,7 +58,8 @@ class Config:
     # Only set the cookie's Secure flag when actually serving over HTTPS (set FORCE_HTTPS=1 in production).
     SESSION_COOKIE_SECURE = os.environ.get("FORCE_HTTPS", "0") == "1"
 
-    PERMANENT_SESSION_LIFETIME = timedelta(hours=12)     # default session length
+    PERMANENT_SESSION_LIFETIME = timedelta(hours=12)     # absolute session cap
+    SESSION_TIMEOUT_SECONDS = int(os.environ.get("SESSION_TIMEOUT_SECONDS", "180"))  # log out after this much inactivity
     REMEMBER_COOKIE_DURATION = timedelta(days=14)        # only used if "Remember me" is checked
     DEFAULT_PAGE_SIZE = 20
     REMEMBER_COOKIE_HTTPONLY = True
