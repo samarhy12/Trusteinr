@@ -1,155 +1,116 @@
 """
-Migration script to add cash transaction reversal functionality.
-Supports both SQLite and MySQL (pymysql) databases.
+Migration: add cash transaction reversal columns.
+
+Standalone — does NOT import the Flask app or ORM models, so it works even
+when the database is missing the new columns (which would crash app startup,
+e.g. on the login page).
+
+Reads DATABASE_URL from the environment or .env file.
+Supports MySQL (pymysql), PostgreSQL, and SQLite.
+
+Safe ordering for deploys: upload THIS file first, run it, then upload the
+rest of the updated code.
 """
 
-import sys
 import os
+import sys
 import io
-# Set UTF-8 encoding for Windows console
-if sys.platform == 'win32':
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
-    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
+from pathlib import Path
 
-from sqlalchemy import inspect, text
-from extensions import db
-from app import create_app
+if sys.platform == "win32":
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
+    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
 
-def get_database_dialect():
-    """Detect the current database dialect."""
-    inspector = inspect(db.engine)
-    dialect_name = inspector.dialect.name
-    print(f"Detected database dialect: {dialect_name}")
-    return dialect_name
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).resolve().parent / ".env")
+except ImportError:
+    pass
 
-def column_exists(table_name, column_name):
-    """Check if a column already exists in a table."""
-    inspector = inspect(db.engine)
-    columns = [col['name'] for col in inspector.get_columns(table_name)]
-    return column_name in columns
+from sqlalchemy import create_engine, inspect, text
 
-def migrate_sqlite():
-    """Run SQLite-specific migrations."""
-    print("Running SQLite migrations...")
+BASE_DIR = Path(__file__).resolve().parent
 
-    # Add reversal tracking to cash_transactions table
-    if not column_exists('cash_transactions', 'reversed_by_id'):
-        print("Adding reversed_by_id column to cash_transactions table...")
-        db.session.execute(text("ALTER TABLE cash_transactions ADD COLUMN reversed_by_id INTEGER"))
-        db.session.commit()
-        print("[OK] reversed_by_id column added")
-    else:
-        print("[OK] reversed_by_id column already exists")
 
-    if not column_exists('cash_transactions', 'reversed_at'):
-        print("Adding reversed_at column to cash_transactions table...")
-        db.session.execute(text("ALTER TABLE cash_transactions ADD COLUMN reversed_at DATETIME"))
-        db.session.commit()
-        print("[OK] reversed_at column added")
-    else:
-        print("[OK] reversed_at column already exists")
+def get_database_url():
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        return "sqlite:///{}".format(BASE_DIR / "instance" / "trusteinr.db")
 
-    if not column_exists('cash_transactions', 'reversal_reason'):
-        print("Adding reversal_reason column to cash_transactions table...")
-        db.session.execute(text("ALTER TABLE cash_transactions ADD COLUMN reversal_reason VARCHAR(255)"))
-        db.session.commit()
-        print("[OK] reversal_reason column added")
-    else:
-        print("[OK] reversal_reason column already exists")
+    if url.startswith("sqlite"):
+        if url.startswith("sqlite:///"):
+            rel = url.split("://", 1)[1].lstrip("/")
+            if not rel:
+                return "sqlite:///{}".format(BASE_DIR / "instance" / "trusteinr.db")
+            p = Path(rel)
+            if not p.is_absolute():
+                p = BASE_DIR / p
+            return "sqlite:///{}".format(p)
+    return url
 
-    if not column_exists('cash_transactions', 'original_tx_id'):
-        print("Adding original_tx_id column to cash_transactions table...")
-        db.session.execute(text("ALTER TABLE cash_transactions ADD COLUMN original_tx_id INTEGER"))
-        db.session.commit()
-        print("[OK] original_tx_id column added")
-    else:
-        print("[OK] original_tx_id column already exists")
 
-def migrate_mysql():
-    """Run MySQL-specific migrations."""
-    print("Running MySQL migrations...")
+def column_exists(insp, table, column):
+    return column in [c["name"] for c in insp.get_columns(table)]
 
-    # Add reversal tracking to cash_transactions table
-    if not column_exists('cash_transactions', 'reversed_by_id'):
-        print("Adding reversed_by_id column to cash_transactions table...")
-        db.session.execute(text("ALTER TABLE cash_transactions ADD COLUMN reversed_by_id INTEGER"))
-        db.session.commit()
-        print("[OK] reversed_by_id column added")
-    else:
-        print("[OK] reversed_by_id column already exists")
 
-    if not column_exists('cash_transactions', 'reversed_at'):
-        print("Adding reversed_at column to cash_transactions table...")
-        db.session.execute(text("ALTER TABLE cash_transactions ADD COLUMN reversed_at DATETIME"))
-        db.session.commit()
-        print("[OK] reversed_at column added")
-    else:
-        print("[OK] reversed_at column already exists")
+def dt_type(dialect):
+    return "TIMESTAMP" if dialect == "postgresql" else "DATETIME"
 
-    if not column_exists('cash_transactions', 'reversal_reason'):
-        print("Adding reversal_reason column to cash_transactions table...")
-        db.session.execute(text("ALTER TABLE cash_transactions ADD COLUMN reversal_reason VARCHAR(255)"))
-        db.session.commit()
-        print("[OK] reversal_reason column added")
-    else:
-        print("[OK] reversal_reason column already exists")
 
-    if not column_exists('cash_transactions', 'original_tx_id'):
-        print("Adding original_tx_id column to cash_transactions table...")
-        db.session.execute(text("ALTER TABLE cash_transactions ADD COLUMN original_tx_id INTEGER"))
-        db.session.commit()
-        print("[OK] original_tx_id column added")
-    else:
-        print("[OK] original_tx_id column already exists")
+def int_type(dialect):
+    return "INTEGER" if dialect == "sqlite" else "INT"
 
-def verify_migration():
-    """Verify that the migration was successful."""
-    print("\nVerifying migration...")
-
-    # Check cash_transactions table
-    cash_tx_columns = [col['name'] for col in inspect(db.engine).get_columns('cash_transactions')]
-    print(f"Cash transactions table columns: {cash_tx_columns}")
-    assert 'reversed_by_id' in cash_tx_columns, "reversed_by_id column missing in cash_transactions table"
-    assert 'reversed_at' in cash_tx_columns, "reversed_at column missing in cash_transactions table"
-    assert 'reversal_reason' in cash_tx_columns, "reversal_reason column missing in cash_transactions table"
-    assert 'original_tx_id' in cash_tx_columns, "original_tx_id column missing in cash_transactions table"
-
-    print("[OK] Migration verification successful!")
 
 def main():
-    """Main migration function."""
+    url = get_database_url()
+    engine = create_engine(url)
+    dialect = engine.dialect.name
     print("=" * 60)
-    print("Cash Transaction Reversal Feature Migration")
+    print("Cash Transaction Reversal Migration")
+    print("Database:", url.split("@")[0].split("://")[0] + "://***", "| dialect:", dialect)
     print("=" * 60)
 
-    try:
-        # Create app context
-        app = create_app()
-        with app.app_context():
-            # Detect database type
-            dialect = get_database_dialect()
+    if dialect not in ("mysql", "sqlite", "postgresql"):
+        print("Unsupported dialect:", dialect)
+        sys.exit(1)
 
-            # Run appropriate migration
-            if dialect == 'sqlite':
-                migrate_sqlite()
-            elif dialect == 'mysql':
-                migrate_mysql()
+    if not inspect(engine).has_table("cash_transactions"):
+        print("[ERROR] cash_transactions table not found — is the database correct?")
+        sys.exit(1)
+
+    with engine.begin() as conn:
+        insp = inspect(conn)
+
+        for col, ddl in [
+            ("reversed_by_id", int_type(dialect)),
+            ("reversed_at", dt_type(dialect)),
+            ("reversal_reason", "VARCHAR(255)"),
+            ("original_tx_id", int_type(dialect)),
+        ]:
+            if not column_exists(insp, "cash_transactions", col):
+                print("Adding cash_transactions.{} ...".format(col))
+                conn.execute(text(
+                    "ALTER TABLE cash_transactions ADD COLUMN {} {}".format(col, ddl)))
+                print("[OK] added")
             else:
-                print(f"Unsupported database dialect: {dialect}")
-                sys.exit(1)
+                print("[OK] cash_transactions.{} already exists".format(col))
 
-            # Verify migration
-            verify_migration()
+    # --- verify ---
+    insp = inspect(engine)
+    cols = [c["name"] for c in insp.get_columns("cash_transactions")]
+    for col in ("reversed_by_id", "reversed_at", "reversal_reason", "original_tx_id"):
+        assert col in cols, "{} missing".format(col)
 
-            print("\n" + "=" * 60)
-            print("Migration completed successfully!")
-            print("=" * 60)
+    print("=" * 60)
+    print("Migration completed and verified successfully!")
+    print("=" * 60)
 
+
+if __name__ == "__main__":
+    try:
+        main()
     except Exception as e:
-        print(f"\n[ERROR] Migration failed: {str(e)}")
+        print("\n[ERROR] Migration failed: {}".format(e))
         import traceback
         traceback.print_exc()
         sys.exit(1)
-
-if __name__ == "__main__":
-    main()

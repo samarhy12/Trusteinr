@@ -1,234 +1,176 @@
 """
-Migration script to add loan reversal functionality.
-Supports both SQLite and MySQL (pymysql) databases.
+Migration: add loan reversal functionality.
+
+Standalone — does NOT import the Flask app or ORM models, so it works even
+when the database is missing the new columns (which would crash app startup,
+e.g. on the login page).
+
+Reads DATABASE_URL from the environment or .env file.
+Supports MySQL (pymysql), PostgreSQL, and SQLite.
+
+Safe ordering for deploys: upload THIS file first, run it, then upload the
+rest of the updated code.
 """
 
-import sys
 import os
+import sys
 import io
-# Set UTF-8 encoding for Windows console
-if sys.platform == 'win32':
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
-    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
+from pathlib import Path
 
-from sqlalchemy import inspect, text
-from extensions import db
-from app import create_app
+if sys.platform == "win32":
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
+    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
 
-def get_database_dialect():
-    """Detect the current database dialect."""
-    inspector = inspect(db.engine)
-    dialect_name = inspector.dialect.name
-    print(f"Detected database dialect: {dialect_name}")
-    return dialect_name
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).resolve().parent / ".env")
+except ImportError:
+    pass
 
-def column_exists(table_name, column_name):
-    """Check if a column already exists in a table."""
-    inspector = inspect(db.engine)
-    columns = [col['name'] for col in inspector.get_columns(table_name)]
-    return column_name in columns
+from sqlalchemy import create_engine, inspect, text
 
-def table_exists(table_name):
-    """Check if a table already exists."""
-    inspector = inspect(db.engine)
-    return table_name in inspector.get_table_names()
+BASE_DIR = Path(__file__).resolve().parent
 
-def migrate_sqlite():
-    """Run SQLite-specific migrations."""
-    print("Running SQLite migrations...")
 
-    # Add reverse_loans_permission to staff table
-    if not column_exists('staff', 'reverse_loans_permission'):
-        print("Adding reverse_loans_permission column to staff table...")
-        db.session.execute(text("ALTER TABLE staff ADD COLUMN reverse_loans_permission BOOLEAN DEFAULT 0"))
-        db.session.commit()
-        print("[OK] reverse_loans_permission column added")
-    else:
-        print("[OK] reverse_loans_permission column already exists")
+def get_database_url():
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        return "sqlite:///{}".format(BASE_DIR / "instance" / "trusteinr.db")
 
-    # Add reversal tracking to loans table
-    if not column_exists('loans', 'reversed_at'):
-        print("Adding reversed_at column to loans table...")
-        db.session.execute(text("ALTER TABLE loans ADD COLUMN reversed_at DATETIME"))
-        db.session.commit()
-        print("[OK] reversed_at column added")
-    else:
-        print("[OK] reversed_at column already exists")
+    if url.startswith("sqlite"):
+        if url.startswith("sqlite:///"):
+            rel = url.split("://", 1)[1].lstrip("/")
+            if not rel:
+                return "sqlite:///{}".format(BASE_DIR / "instance" / "trusteinr.db")
+            p = Path(rel)
+            if not p.is_absolute():
+                p = BASE_DIR / p
+            return "sqlite:///{}".format(p)
+    return url
 
-    if not column_exists('loans', 'reversed_by_id'):
-        print("Adding reversed_by_id column to loans table...")
-        db.session.execute(text("ALTER TABLE loans ADD COLUMN reversed_by_id INTEGER"))
-        db.session.commit()
-        print("[OK] reversed_by_id column added")
-    else:
-        print("[OK] reversed_by_id column already exists")
 
-    if not column_exists('loans', 'reversal_reason'):
-        print("Adding reversal_reason column to loans table...")
-        db.session.execute(text("ALTER TABLE loans ADD COLUMN reversal_reason TEXT"))
-        db.session.commit()
-        print("[OK] reversal_reason column added")
-    else:
-        print("[OK] reversal_reason column already exists")
+def column_exists(insp, table, column):
+    return column in [c["name"] for c in insp.get_columns(table)]
 
-    # Create loan reversal logs table
-    if not table_exists('loan_reversal_logs'):
-        print("Creating loan_reversal_logs table...")
-        db.session.execute(text("""
-            CREATE TABLE loan_reversal_logs (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                loan_id INTEGER NOT NULL,
-                loan_code VARCHAR(20) NOT NULL,
-                customer_id INTEGER NOT NULL,
-                customer_name VARCHAR(120) NOT NULL,
-                principal_amount FLOAT NOT NULL,
-                reversed_by_id INTEGER NOT NULL,
-                reversed_by_name VARCHAR(120) NOT NULL,
-                reversed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                reason TEXT NOT NULL,
-                ip_address VARCHAR(45),
-                FOREIGN KEY(loan_id) REFERENCES loans(id),
-                FOREIGN KEY(customer_id) REFERENCES customers(id),
-                FOREIGN KEY(reversed_by_id) REFERENCES staff(id)
-            )
-        """))
-        db.session.commit()
-        print("[OK] loan_reversal_logs table created")
-    else:
-        print("[OK] loan_reversal_logs table already exists")
 
-def migrate_mysql():
-    """Run MySQL-specific migrations."""
-    print("Running MySQL migrations...")
+def table_exists(insp, table):
+    return table in insp.get_table_names()
 
-    # Add reverse_loans_permission to staff table
-    if not column_exists('staff', 'reverse_loans_permission'):
-        print("Adding reverse_loans_permission column to staff table...")
-        db.session.execute(text("ALTER TABLE staff ADD COLUMN reverse_loans_permission BOOLEAN DEFAULT 0"))
-        db.session.commit()
-        print("[OK] reverse_loans_permission column added")
-    else:
-        print("[OK] reverse_loans_permission column already exists")
 
-    # Add reversal tracking to loans table
-    if not column_exists('loans', 'reversed_at'):
-        print("Adding reversed_at column to loans table...")
-        db.session.execute(text("ALTER TABLE loans ADD COLUMN reversed_at DATETIME"))
-        db.session.commit()
-        print("[OK] reversed_at column added")
-    else:
-        print("[OK] reversed_at column already exists")
+def bool_default(dialect):
+    return "FALSE" if dialect == "postgresql" else "0"
 
-    if not column_exists('loans', 'reversed_by_id'):
-        print("Adding reversed_by_id column to loans table...")
-        db.session.execute(text("ALTER TABLE loans ADD COLUMN reversed_by_id INTEGER"))
-        db.session.commit()
-        print("[OK] reversed_by_id column added")
-    else:
-        print("[OK] reversed_by_id column already exists")
 
-    if not column_exists('loans', 'reversal_reason'):
-        print("Adding reversal_reason column to loans table...")
-        db.session.execute(text("ALTER TABLE loans ADD COLUMN reversal_reason TEXT"))
-        db.session.commit()
-        print("[OK] reversal_reason column added")
-    else:
-        print("[OK] reversal_reason column already exists")
+def dt_type(dialect):
+    return "TIMESTAMP" if dialect == "postgresql" else "DATETIME"
 
-    # Create loan reversal logs table
-    if not table_exists('loan_reversal_logs'):
-        print("Creating loan_reversal_logs table...")
-        db.session.execute(text("""
-            CREATE TABLE loan_reversal_logs (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                loan_id INT NOT NULL,
-                loan_code VARCHAR(20) NOT NULL,
-                customer_id INT NOT NULL,
-                customer_name VARCHAR(120) NOT NULL,
-                principal_amount FLOAT NOT NULL,
-                reversed_by_id INT NOT NULL,
-                reversed_by_name VARCHAR(120) NOT NULL,
-                reversed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                reason TEXT NOT NULL,
-                ip_address VARCHAR(45),
-                FOREIGN KEY(loan_id) REFERENCES loans(id),
-                FOREIGN KEY(customer_id) REFERENCES customers(id),
-                FOREIGN KEY(reversed_by_id) REFERENCES staff(id)
-            )
-        """))
-        db.session.commit()
-        print("[OK] loan_reversal_logs table created")
-    else:
-        print("[OK] loan_reversal_logs table already exists")
 
-def enable_admin_permissions():
-    """Enable reversal permission for existing admins."""
-    print("Enabling reversal permission for existing admins...")
-    result = db.session.execute(text(
-        "UPDATE staff SET reverse_loans_permission = 1 WHERE role = 'admin'"
-    ))
-    db.session.commit()
-    updated_count = result.rowcount
-    print(f"[OK] Enabled reversal permission for {updated_count} admin(s)")
+def pk_type(dialect):
+    if dialect == "sqlite":
+        return "INTEGER PRIMARY KEY AUTOINCREMENT"
+    if dialect == "postgresql":
+        return "SERIAL PRIMARY KEY"
+    return "INT AUTO_INCREMENT PRIMARY KEY"
 
-def verify_migration():
-    """Verify that the migration was successful."""
-    print("\nVerifying migration...")
 
-    # Check staff table
-    staff_columns = [col['name'] for col in inspect(db.engine).get_columns('staff')]
-    print(f"Staff table columns: {staff_columns}")
-    assert 'reverse_loans_permission' in staff_columns, "reverse_loans_permission column missing in staff table"
+def int_type(dialect):
+    return "INTEGER" if dialect == "sqlite" else "INT"
 
-    # Check loans table
-    loans_columns = [col['name'] for col in inspect(db.engine).get_columns('loans')]
-    print(f"Loans table columns: {loans_columns}")
-    assert 'reversed_at' in loans_columns, "reversed_at column missing in loans table"
-    assert 'reversed_by_id' in loans_columns, "reversed_by_id column missing in loans table"
-    assert 'reversal_reason' in loans_columns, "reversal_reason column missing in loans table"
-
-    # Check loan_reversal_logs table
-    assert table_exists('loan_reversal_logs'), "loan_reversal_logs table missing"
-
-    print("[OK] Migration verification successful!")
 
 def main():
-    """Main migration function."""
+    url = get_database_url()
+    engine = create_engine(url)
+    dialect = engine.dialect.name
     print("=" * 60)
     print("Loan Reversal Feature Migration")
+    print("Database:", url.split("@")[0].split("://")[0] + "://***", "| dialect:", dialect)
     print("=" * 60)
 
-    try:
-        # Create app context
-        app = create_app()
-        with app.app_context():
-            # Detect database type
-            dialect = get_database_dialect()
+    if dialect not in ("mysql", "sqlite", "postgresql"):
+        print("Unsupported dialect:", dialect)
+        sys.exit(1)
 
-            # Run appropriate migration
-            if dialect == 'sqlite':
-                migrate_sqlite()
-            elif dialect == 'mysql':
-                migrate_mysql()
+    with engine.begin() as conn:
+        insp = inspect(conn)
+
+        # --- staff.reverse_loans_permission ---
+        if table_exists(insp, "staff") and not column_exists(insp, "staff", "reverse_loans_permission"):
+            print("Adding staff.reverse_loans_permission ...")
+            conn.execute(text(
+                "ALTER TABLE staff ADD COLUMN reverse_loans_permission BOOLEAN NOT NULL DEFAULT {}".format(
+                    bool_default(dialect))))
+            print("[OK] added")
+        else:
+            print("[OK] staff.reverse_loans_permission already exists")
+
+        # --- loans reversal tracking columns ---
+        for col, ddl in [
+            ("reversed_at", dt_type(dialect)),
+            ("reversed_by_id", int_type(dialect)),
+            ("reversal_reason", "TEXT"),
+        ]:
+            if table_exists(insp, "loans") and not column_exists(insp, "loans", col):
+                print("Adding loans.{} ...".format(col))
+                conn.execute(text("ALTER TABLE loans ADD COLUMN {} {}".format(col, ddl)))
+                print("[OK] added")
             else:
-                print(f"Unsupported database dialect: {dialect}")
-                sys.exit(1)
+                print("[OK] loans.{} already exists".format(col))
 
-            # Enable admin permissions
-            enable_admin_permissions()
+        # --- loan_reversal_logs table ---
+        if not table_exists(insp, "loan_reversal_logs"):
+            print("Creating loan_reversal_logs table ...")
+            conn.execute(text("""
+                CREATE TABLE loan_reversal_logs (
+                    id {pk},
+                    loan_id {int_t} NOT NULL,
+                    loan_code VARCHAR(20) NOT NULL,
+                    customer_id {int_t} NOT NULL,
+                    customer_name VARCHAR(120) NOT NULL,
+                    principal_amount FLOAT NOT NULL,
+                    reversed_by_id {int_t} NOT NULL,
+                    reversed_by_name VARCHAR(120) NOT NULL,
+                    reversed_at {dt} NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    reason TEXT NOT NULL,
+                    ip_address VARCHAR(45),
+                    FOREIGN KEY(loan_id) REFERENCES loans(id),
+                    FOREIGN KEY(customer_id) REFERENCES customers(id),
+                    FOREIGN KEY(reversed_by_id) REFERENCES staff(id)
+                )
+            """.format(pk=pk_type(dialect), int_t=int_type(dialect),
+                       dt=dt_type(dialect))))
+            print("[OK] created")
+        else:
+            print("[OK] loan_reversal_logs already exists")
 
-            # Verify migration
-            verify_migration()
+        # --- grant reversal permission to existing admins ---
+        print("Granting reversal permission to existing admins ...")
+        result = conn.execute(text(
+            "UPDATE staff SET reverse_loans_permission = {} WHERE role = 'admin'".format(
+                "TRUE" if dialect == "postgresql" else "1")))
+        print("[OK] updated {} admin(s)".format(result.rowcount))
 
-            print("\n" + "=" * 60)
-            print("Migration completed successfully!")
-            print("=" * 60)
+    # --- verify ---
+    insp = inspect(engine)
+    tables = insp.get_table_names()
+    if "staff" not in tables or "loans" not in tables:
+        print("[ERROR] staff/loans tables not found — is the database correct?")
+        sys.exit(1)
+    staff_cols = [c["name"] for c in insp.get_columns("staff")]
+    loans_cols = [c["name"] for c in insp.get_columns("loans")]
+    assert "reverse_loans_permission" in staff_cols
+    assert "reversed_at" in loans_cols and "reversed_by_id" in loans_cols and "reversal_reason" in loans_cols
+    assert table_exists(insp, "loan_reversal_logs")
 
+    print("=" * 60)
+    print("Migration completed and verified successfully!")
+    print("=" * 60)
+
+
+if __name__ == "__main__":
+    try:
+        main()
     except Exception as e:
-        print(f"\n[ERROR] Migration failed: {str(e)}")
+        print("\n[ERROR] Migration failed: {}".format(e))
         import traceback
         traceback.print_exc()
         sys.exit(1)
-
-if __name__ == "__main__":
-    main()
