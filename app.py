@@ -69,6 +69,7 @@ def create_app(config_class=Config):
                 last_activity = None
             if last_activity and (datetime.now() - last_activity).total_seconds() > timeout:
                 logout_user()
+                session.pop("last_activity", None)
                 flash("Your session has expired due to inactivity. Please sign in again.", "info")
                 return redirect(url_for("auth.login"))
 
