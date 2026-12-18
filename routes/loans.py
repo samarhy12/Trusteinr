@@ -7,7 +7,7 @@ from flask_login import login_required, current_user
 from extensions import db
 from models import (
     Customer, Loan, Repayment, CashTransaction, Guarantor, Staff, Notification, LoanReversalLog,
-    subtract_years, is_business_day_open, generate_transaction_id,
+    subtract_years, is_business_day_open, generate_transaction_id, schedule_due_dates,
 )
 from image_utils import validate_and_save_image
 from pagination_utils import paginate_items
@@ -560,6 +560,22 @@ def preview_schedule():
         principal, rate, term_type, duration_value, start_date
     )
 
+    dues = schedule_due_dates(term_type, num_installments, start_date)
+    schedule = []
+    cum = 0.0
+    for i, due in enumerate(dues):
+        if i == len(dues) - 1:
+            amount = round(total_repayable - installment * (len(dues) - 1), 2)
+        else:
+            amount = round(installment, 2)
+        cum = round(cum + amount, 2)
+        schedule.append({
+            "no": i + 1,
+            "due": due.strftime("%d %b %Y"),
+            "amount": f"{amount:,.2f}",
+            "balance": f"{round(total_repayable - cum, 2):,.2f}",
+        })
+
     return jsonify({
         "ok": True,
         "end_date": end_date.strftime("%d %b %Y"),
@@ -567,6 +583,7 @@ def preview_schedule():
         "total_repayable": f"{total_repayable:,.2f}",
         "installment": f"{installment:,.2f}",
         "num_installments": num_installments,
+        "schedule": schedule,
     })
 
 
@@ -578,7 +595,9 @@ def view_loan(loan_id):
     db.session.commit()
     repayments = loan.repayments.order_by(Repayment.date.desc()).all()
     agents = Staff.query.filter_by(role="agent", is_active_staff=True).order_by(Staff.full_name).all()
-    return render_template("loans/view.html", loan=loan, repayments=repayments, today=date.today(), agents=agents)
+    schedule = loan.repayment_schedule()
+    return render_template("loans/view.html", loan=loan, repayments=repayments, today=date.today(),
+                           agents=agents, schedule=schedule)
 
 
 @bp.route("/<int:loan_id>/repayments/<int:repayment_id>/receipt")

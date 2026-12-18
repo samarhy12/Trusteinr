@@ -425,6 +425,60 @@ class Loan(db.Model):
 
         return True
 
+    def repayment_schedule(self):
+        """
+        Full contractual installment schedule with payment allocation.
+
+        Returns a list of dicts, one per installment:
+          no, due_date, amount, paid, balance, status, days
+
+        Payments are allocated to installments in order (earliest first), the
+        same way a lender's amortization schedule works. The final installment
+        absorbs any rounding difference so the amounts always sum to
+        total_repayable.
+        """
+        dues = schedule_due_dates(self.term_type, self.number_of_installments, self.start_date)
+        n = len(dues)
+        today = date.today()
+        paid_total = self.amount_paid
+
+        rows = []
+        cum = 0.0
+        for i, due in enumerate(dues):
+            if i == n - 1:
+                amount = round(self.total_repayable - self.installment_amount * (n - 1), 2)
+            else:
+                amount = round(self.installment_amount, 2)
+
+            cum_before = cum
+            cum = round(cum + amount, 2)
+            covered = round(min(max(paid_total - cum_before, 0.0), amount), 2)
+
+            if covered >= amount - 0.005:
+                status = "paid"
+            elif covered > 0:
+                status = "partial"
+            elif self.status == "cancelled":
+                status = "cancelled"
+            elif self.status == "active" and due < today:
+                status = "overdue"
+            elif self.status == "active":
+                status = "upcoming"
+            else:
+                status = "unpaid"
+
+            days = (due - today).days
+            rows.append({
+                "no": i + 1,
+                "due_date": due,
+                "amount": amount,
+                "paid": covered,
+                "balance": round(self.total_repayable - cum, 2),
+                "status": status,
+                "days": days,
+            })
+        return rows
+
     @staticmethod
     def compute_schedule(principal, monthly_rate, term_type, duration_value, start_date):
         """
@@ -512,6 +566,52 @@ def add_weekdays(start_date, weekdays):
                 return current
         current += timedelta(days=1)
     return current
+
+
+def next_business_day(d):
+    """The next weekday strictly after d."""
+    d = d + timedelta(days=1)
+    while d.weekday() >= 5:
+        d += timedelta(days=1)
+    return d
+
+
+def schedule_due_dates(term_type, num_installments, start_date):
+    """
+    Contractual due date for every installment, in order.
+
+    - monthly:   first payment 1 month after disbursement, then monthly
+    - weekly:    first payment 1 week after, then weekly
+    - biweekly:  first payment 2 weeks after, then every 2 weeks
+    - daily:     first payment 1 week after, then every business day (Mon–Fri)
+    """
+    n = max(1, int(num_installments))
+    dues = []
+
+    if term_type == TermType.MONTHLY.value:
+        d = add_months(start_date, 1)
+        for _ in range(n):
+            dues.append(d)
+            d = add_months(d, 1)
+    elif term_type == TermType.WEEKLY.value:
+        d = start_date + timedelta(weeks=1)
+        for _ in range(n):
+            dues.append(d)
+            d += timedelta(weeks=1)
+    elif term_type == TermType.BIWEEKLY.value:
+        d = start_date + timedelta(weeks=2)
+        for _ in range(n):
+            dues.append(d)
+            d += timedelta(weeks=2)
+    else:  # daily — collections on weekdays only
+        d = start_date + timedelta(weeks=1)
+        if d.weekday() >= 5:
+            d = next_business_day(d - timedelta(days=1))
+        for _ in range(n):
+            dues.append(d)
+            d = next_business_day(d)
+
+    return dues
 
 
 # ---------------------------------------------------------------------------

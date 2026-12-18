@@ -66,22 +66,39 @@ document.addEventListener("DOMContentLoaded", () => {
             previewBox.innerHTML = '<p class="text-ink-400 text-sm">Enter valid loan details to preview the schedule.</p>';
             return;
           }
+          const scheduleRows = (data.schedule || []).map((r) => `
+            <tr>
+              <td class="text-ink-400">${r.no}</td>
+              <td>${r.due}</td>
+              <td class="num">GHS ${r.amount}</td>
+              <td class="num text-ink-400">GHS ${r.balance}</td>
+            </tr>`).join("");
+
           previewBox.innerHTML = `
-            <div class="field mb-4">
-              <label>Total interest (${ratePct}%/month)</label>
-              <div class="ledger-figure text-lg">GHS ${data.total_interest}</div>
+            <div class="grid grid-cols-2 gap-3 mb-4">
+              <div class="field">
+                <label>Total interest (${ratePct}%/month)</label>
+                <div class="ledger-figure text-base">GHS ${data.total_interest}</div>
+              </div>
+              <div class="field">
+                <label>Total repayable</label>
+                <div class="ledger-figure text-base text-navy-800">GHS ${data.total_repayable}</div>
+              </div>
+              <div class="field">
+                <label>Installment (&times; ${data.num_installments})</label>
+                <div class="ledger-figure text-base">GHS ${data.installment}</div>
+              </div>
+              <div class="field">
+                <label>Matures on</label>
+                <div class="font-semibold text-sm pt-1">${data.end_date}</div>
+              </div>
             </div>
-            <div class="field mb-4">
-              <label>Total repayable</label>
-              <div class="ledger-figure text-lg text-navy-800">GHS ${data.total_repayable}</div>
-            </div>
-            <div class="field mb-4">
-              <label>Installment (&times; ${data.num_installments})</label>
-              <div class="ledger-figure text-lg">GHS ${data.installment}</div>
-            </div>
-            <div class="field">
-              <label>Loan matures on</label>
-              <div class="font-semibold">${data.end_date}</div>
+            <div class="text-[11px] uppercase tracking-wide text-ink-400 mb-1.5">Repayment schedule</div>
+            <div class="overflow-auto rounded border border-line" style="max-height: 260px;">
+              <table class="data-table" style="font-size:12px;">
+                <thead class="sticky top-0 bg-white"><tr><th>#</th><th>Due date</th><th>Amount</th><th>Balance</th></tr></thead>
+                <tbody>${scheduleRows}</tbody>
+              </table>
             </div>
           `;
         })
